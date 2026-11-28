@@ -8,9 +8,13 @@ const HF = 'https://huggingface.co/Yurup/open-body-tracker/resolve/main/';
 // float16 weights when the GPU supports shader-f16, otherwise float32. See docs/MODELS.md.
 // Named after the release tag (docs/MODELS.md); OLD_NAMES maps saved settings. v0.2.0 has the same weights as v0.3.0.
 // INT8 models run on the CPU (WASM) only; `int8` names the one used automatically when WebGPU is not available.
-// ray: v0.4.0 models give 3D in the crop's ray frame (turned back to camera axes in estimate()) and flip-test by
-// averaging their decoded outputs.
+// ray: v0.4.0 and later models give 3D in the crop's ray frame (turned back to camera axes in estimate()) and
+// flip-test by averaging their decoded outputs. hands: the hand model run after this person model (v0.5.0).
 const POSE_MODELS = {
+  'v0.5.0-small': { f16: 'obt-body-v0.5.0-small-fp16.onnx', f32: 'obt-body-v0.5.0-small.onnx', ray: true, int8: 'v0.5.0-small-int8',
+    hands: { f16: 'obt-hand-v0.5.0-small-fp16.onnx', f32: 'obt-hand-v0.5.0-small.onnx' } },
+  'v0.5.0-small-int8': { f16: 'obt-body-v0.5.0-small-int8.onnx', f32: 'obt-body-v0.5.0-small-int8.onnx', ray: true, cpu: true,
+    hands: { f16: 'obt-hand-v0.5.0-small-int8.onnx', f32: 'obt-hand-v0.5.0-small-int8.onnx' } },
   'v0.4.0-small': { f16: 'obt-body-v0.4.0-small-fp16.onnx', f32: 'obt-body-v0.4.0-small.onnx', ray: true, int8: 'v0.4.0-small-int8' },
   'v0.4.0': { f16: 'obt-body-v0.4.0-fp16.onnx', f32: 'obt-body-v0.4.0.onnx', ray: true, int8: 'v0.4.0-int8' },
   'v0.4.0-small-int8': { f16: 'obt-body-v0.4.0-small-int8.onnx', f32: 'obt-body-v0.4.0-small-int8.onnx', ray: true, cpu: true },
@@ -39,9 +43,10 @@ const $ = (id) => document.getElementById(id);
 const status = (text) => { $('status').textContent = text; };
 const video = $('video');
 // Live settings (read every frame), remembered in this browser.
-const SETTINGS = ['model', 'flip', 'detector', 'schedule', 'personThreshold', 'jointThreshold', 'smoothing', 'origin', 'view'];
+const SETTINGS = ['model', 'hands', 'flip', 'detector', 'schedule', 'personThreshold', 'jointThreshold', 'smoothing', 'origin', 'view'];
 const setting = (id) => $(id).value, threshold = (id) => Number($(id).value);
 let backend = null, pose = null, poseName = null, poseBackend = null, poseRay = false, f16 = false, detector = null, detectorName = null, running = false;
+let hand = null, handName = null;  // hand model session (v0.5.0), null when off or not available
 
 // ------------------------------------------------------------ model loading
 
@@ -138,7 +143,66 @@ async function estimate(box) {
     xyz.push(turn ? [0, 1, 2].map((j) => p[0] * turn[0][j] + p[1] * turn[1][j] + p[2] * turn[2][j]) : p);
   }
   const root = [0, 1, 2].map((i) => (xyz[HIPS[0]][i] + xyz[HIPS[1]][i]) / 2);
-  return { box, xy, score, xyz: xyz.map((p) => p.map((v, i) => v - root[i])) };
+  // Hand models: rough hand points (right hand, then left; 21 each) in image pixels, to place the hand crops.
+  const handPoints = out.handXy ? [0, 1].map((h) => Array.from({ length: HAND }, (_, k) =>
+    [sx + out.handXy[(h * HAND + k) * 2] * s, sy + out.handXy[(h * HAND + k) * 2 + 1] * s])) : null;
+  return { box, xy, score, xyz: xyz.map((p) => p.map((v, i) => v - root[i])), handPoints };
+}
+
+// ------------------------------------------------------------ hands (v0.5.0, as src/open_body_tracker/hands.py)
+
+// Each hand: a square crop of 2.0 x the extent of the person model's hand points, 140 x 140, a left hand mirrored
+// (the hand model sees right hands). Its 3D is relative to the wrist in the hand crop's ray frame; turned into camera
+// axes and placed at the body's wrist. A hand is skipped when the body's wrist is under the joint threshold.
+const HAND = 21, HAND_INPUT = 140, HAND_SIDES = ['right', 'left'], BODY_WRIST = { right: 10, left: 9 };
+const HAND_EDGES = [];
+for (let f = 0; f < 5; f++) { for (let k = 0; k < 3; k++) HAND_EDGES.push([4 * f + k, 4 * f + k + 1]); HAND_EDGES.push([4 * f + 3, 20]); }
+const handCanvas = new OffscreenCanvas(HAND_INPUT, HAND_INPUT), handCtx = handCanvas.getContext('2d', { willReadFrequently: true });
+
+async function estimateHands(result, t, smooth) {
+  const jobs = [], plane = HAND_INPUT * HAND_INPUT;
+  HAND_SIDES.forEach((side, h) => {
+    if (result.score[BODY_WRIST[side]] < threshold('jointThreshold')) { handFilters[side].xy.reset(); handFilters[side].xyz.reset(); return; }
+    const pts = result.handPoints[h];
+    let [l, tp, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of pts) { l = Math.min(l, x); tp = Math.min(tp, y); r = Math.max(r, x); b = Math.max(b, y); }
+    const extent = Math.max(r - l, b - tp, 8), sc = HAND_INPUT / (2 * extent), cx = (l + r) / 2, cy = (tp + b) / 2;
+    jobs.push({ side, sc, cx, cy });
+  });
+  if (!jobs.length) return { right: null, left: null };
+  const input = new Float32Array(jobs.length * 3 * plane);
+  jobs.forEach(({ side, sc, cx, cy }, n) => {
+    handCtx.fillStyle = '#000';
+    handCtx.fillRect(0, 0, HAND_INPUT, HAND_INPUT);
+    handCtx.setTransform(sc, 0, 0, sc, HAND_INPUT / 2 - sc * cx, HAND_INPUT / 2 - sc * cy);
+    handCtx.drawImage(video, 0, 0);
+    handCtx.setTransform(1, 0, 0, 1, 0, 0);
+    const rgba = handCtx.getImageData(0, 0, HAND_INPUT, HAND_INPUT).data, base = n * 3 * plane;
+    for (let y = 0; y < HAND_INPUT; y++) {
+      for (let x = 0; x < HAND_INPUT; x++) {
+        const i = y * HAND_INPUT + x, j = 4 * (side === 'left' ? y * HAND_INPUT + HAND_INPUT - 1 - x : i);
+        input[base + i] = rgba[j]; input[base + plane + i] = rgba[j + 1]; input[base + 2 * plane + i] = rgba[j + 2];
+      }
+    }
+  });
+  const out = await hand.run({ crop: new ort.Tensor('float32', input, [jobs.length, 3, HAND_INPUT, HAND_INPUT]) });
+  const hands = { right: null, left: null };
+  jobs.forEach(({ side, sc, cx, cy }, n) => {
+    const turn = rayToCamera(cx, cy), m = side === 'left' ? -1 : 1, xy = [], xyz = [];
+    for (let k = 0; k < HAND; k++) {
+      const o = n * HAND + k;
+      let u = out.xy.data[2 * o];
+      if (side === 'left') u = HAND_INPUT - 1 - u;  // mirrored back
+      xy.push((u - HAND_INPUT / 2) / sc + cx, (out.xy.data[2 * o + 1] - HAND_INPUT / 2) / sc + cy);
+      const p = [m * out.xyz.data[3 * o], out.xyz.data[3 * o + 1], out.xyz.data[3 * o + 2]];
+      xyz.push(...[0, 1, 2].map((j) => p[0] * turn[0][j] + p[1] * turn[1][j] + p[2] * turn[2][j]));
+    }
+    const fxy = smooth ? handFilters[side].xy.filter(xy, t) : xy, fxyz = smooth ? handFilters[side].xyz.filter(xyz, t) : xyz;
+    const wrist = result.xyz[BODY_WRIST[side]];
+    hands[side] = { xy: Array.from({ length: HAND }, (_, k) => [fxy[2 * k], fxy[2 * k + 1]]),
+      xyz: Array.from({ length: HAND }, (_, k) => [0, 1, 2].map((i) => fxyz[3 * k + i] + wrist[i])) };
+  });
+  return hands;
 }
 
 // Ray frame -> camera axes (src/open_body_tracker/geometry.py): R turns the ray through the crop centre (u, v) onto +z
@@ -155,13 +219,14 @@ function rayToCamera(u, v) {
 
 async function plain(input) {
   const out = await pose.run({ crop: new ort.Tensor('float32', input, [1, 3, CROP_H, CROP_W]) });
-  return { xy: out.xy.data, score: out.score.data, xyz: out.xyz.data };
+  return { xy: out.xy.data, score: out.score.data, xyz: out.xyz.data, handXy: out.hand_xy?.data };
 }
 
-// Flip test: the crop and its mirror in one batch, averaged (web/flip.js). About 2x slower.
+// Flip test: the crop and its mirror in one batch, averaged (web/flip.js). About 2x slower. The hand points come from
+// the plain crop only (the first half of the batch).
 async function flipTest(input, plane) {
   const out = await pose.run({ crop: new ort.Tensor('float32', mirrorBatch(input, plane, CROP_W, CROP_H), [2, 3, CROP_H, CROP_W]) });
-  return poseRay ? flipOutputs(out, CROP_W) : flipDecode(out);
+  return { ...(poseRay ? flipOutputs(out, CROP_W) : flipDecode(out)), handXy: out.hand_xy?.data.subarray(0, 2 * HAND * 2) };
 }
 
 // Box from the previous pose: points scoring at least TRACK_SCORE (at least 8), 15% margin per side; as BoxTracker in
@@ -198,12 +263,14 @@ class OneEuro {
 // [min cutoff (Hz), beta for 2D (per px/s), beta for 3D (per m/s)]: lower = steadier, more delay.
 const SMOOTHING = { light: [1.5, 0.01, 1.0], medium: [0.65, 0.006, 0.5], strong: [0.25, 0.003, 0.25] };
 const filters = { xy: new OneEuro(0.65, 0.006), xyz: new OneEuro(0.65, 0.5) };
+const handFilters = Object.fromEntries(HAND_SIDES.map((side) => [side, { xy: new OneEuro(0.65, 0.006), xyz: new OneEuro(0.65, 0.5) }]));
 const anchor = new BodyAnchor();
 function setSmoothing(level) {
   if (!SMOOTHING[level]) return;
   const [minCutoff, beta2d, beta3d] = SMOOTHING[level];
   Object.assign(filters.xy, { minCutoff, beta: beta2d });
   Object.assign(filters.xyz, { minCutoff, beta: beta3d });
+  for (const f of Object.values(handFilters)) { Object.assign(f.xy, { minCutoff, beta: beta2d }); Object.assign(f.xyz, { minCutoff, beta: beta3d }); }
 }
 
 // ------------------------------------------------------------ drawing
@@ -251,7 +318,17 @@ function draw(result, box, source) {
     sk.strokeStyle = colour(a, b); sk.beginPath(); sk.moveTo(...project(result.xyz[a])); sk.lineTo(...project(result.xyz[b])); sk.stroke();
   }
   sk.globalAlpha = 1;
+  for (const side of HAND_SIDES) {  // hands: thinner lines in a lighter shade of the side's colour
+    const h = result.hands?.[side];
+    if (!h) continue;
+    ctx.strokeStyle = sk.strokeStyle = HAND_COLOURS[side]; ctx.lineWidth = 2; sk.lineWidth = 1.5;
+    for (const [a, b] of HAND_EDGES) {
+      ctx.beginPath(); ctx.moveTo(h.xy[a][0] * scale, h.xy[a][1] * scale); ctx.lineTo(h.xy[b][0] * scale, h.xy[b][1] * scale); ctx.stroke();
+      sk.beginPath(); sk.moveTo(...project(h.xyz[a])); sk.lineTo(...project(h.xyz[b])); sk.stroke();
+    }
+  }
 }
+const HAND_COLOURS = { right: '#ffbe5a', left: '#5abeff' };
 
 let drag = null;
 $('skeleton').addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; e.target.setPointerCapture(e.pointerId); });
@@ -286,8 +363,9 @@ async function loop(halted) {
       const t = now / 1000, xy = filters.xy.filter(result.xy.flat(), t), xyz = filters.xyz.filter(result.xyz.flat(), t);
       result = { ...result, xy: result.xy.map((_, k) => [xy[2 * k], xy[2 * k + 1]]), xyz: result.xyz.map((_, k) => [xyz[3 * k], xyz[3 * k + 1], xyz[3 * k + 2]]) };
     } else { filters.xy.reset(); filters.xyz.reset(); }
+    if (result && hand && result.handPoints) result = { ...result, hands: await estimateHands(result, now / 1000, setting('smoothing') !== 'off') };
     draw(result, box, source);
-    window.openBodyTracker = { result, box, source, backend, poseName, poseBackend }; // for debugging and tests
+    window.openBodyTracker = { result, box, source, backend, poseName, poseBackend, handName }; // for debugging and tests
     frames++; fps = 0.9 * fps + 0.1 * (1000 / Math.max(1, now - last)); last = now;
     if (frames % 15 === 0) $('stats').textContent = `${fps.toFixed(0)} FPS · pose ${poseBackend === 'wasm' ? `CPU (${cpuThreads()})` : poseBackend} · detector ran on ${(100 * detections / frames).toFixed(0)}% of frames`;
     status(result ? 'Running' : 'No person found');
@@ -326,6 +404,8 @@ async function start() {
     poseBackend = model.cpu ? 'wasm' : backend;
     pose = await session(wanted, poseBackend); poseName = wanted;
   }
+  const wantedHand = model.hands && setting('hands') === 'on' ? model.hands[f16 ? 'f16' : 'f32'] : null;
+  if (handName !== wantedHand) { hand = wantedHand ? await session(wantedHand, poseBackend) : null; handName = wantedHand; }
   if (detectorName !== $('detector').value) { detector = await session($('detector').value); detectorName = $('detector').value; }
   const stream = await navigator.mediaDevices.getUserMedia({
     video: { deviceId: cameraChoice ? { exact: cameraChoice } : undefined, width: 640, height: 480 }, audio: false });
@@ -335,6 +415,7 @@ async function start() {
   $('image').width = 640; $('image').height = Math.round(640 * video.videoHeight / video.videoWidth);
   await listCameras(stream.getVideoTracks()[0].getSettings().deviceId);
   filters.xy.reset(); filters.xyz.reset(); anchor.reset();
+  for (const f of Object.values(handFilters)) { f.xy.reset(); f.xyz.reset(); }
   running = true;
   $('start').disabled = false; $('start').textContent = 'Stop';
   if (backend === 'wasm') status(`WebGPU is not available; running ${wanted} on the CPU (${cpuThreads()}).`);
@@ -403,6 +484,6 @@ $('controls').addEventListener('submit', (e) => {
   e.preventDefault();
   if (running) stop(); else start().catch((error) => stop(`Error: ${error.message}`));
 });
-for (const id of ['detector', 'model']) {
+for (const id of ['detector', 'model', 'hands']) {
   $(id).addEventListener('change', () => { if (running) start().catch((error) => stop(`Error: ${error.message}`)); });
 }

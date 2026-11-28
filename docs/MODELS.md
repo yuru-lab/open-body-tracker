@@ -32,8 +32,8 @@ fetch(model_file("v0.3.0", fp16=True))
 ```
 
 `uv run obt-demo --model-version v0.4.0` and the **Model** menu of the browser demo switch models;
-`uv run obt-demo --hands` adds the hands (Python only for now).
-The browser demo uses v0.4.0-small on WebGPU and switches to the INT8 file of the chosen model on the CPU when
+`uv run obt-demo --hands` and the **Hands** menu of the browser demo (on by default) add the hands.
+The browser demo uses v0.5.0-small on WebGPU and switches to the INT8 file of the chosen model on the CPU when
 WebGPU is not available.
 
 ## What changed in v0.5.0

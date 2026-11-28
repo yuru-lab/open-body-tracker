@@ -5,7 +5,7 @@
 <p align="center">
   RGBカメラ1台で全身の3D姿勢を推定。23点を画像上の2Dとメートル単位の3Dで、リアルタイムに。<br>
   v0.5.0から手にも対応（片手21点、ベータ版）。<br>
-  <a href="https://yuru-lab.github.io/open-body-tracker/"><b>ブラウザデモ（v0.4.0-small）</b></a> ·
+  <a href="https://yuru-lab.github.io/open-body-tracker/"><b>ブラウザデモ（v0.5.0-small、手つき）</b></a> ·
   <a href="https://huggingface.co/Yurup/open-body-tracker">モデル（Hugging Face）</a> ·
   <a href="docs/MODELS.md">評価</a>
 </p>
