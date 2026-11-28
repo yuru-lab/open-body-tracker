@@ -202,9 +202,28 @@ def test_pipeline_with_hands():
     pipeline.hands.min_wrist_score = -1e9  # a blank frame has no confident wrist; force both hands through
     rgb = np.random.default_rng(5).integers(0, 256, (480, 640, 3), dtype=np.uint8)
     pose = pipeline(rgb, now=0.0)
+    from open_body_tracker.hands import BONE_LENGTHS, PARENT, SCALE_RANGE
     for side in ("right", "left"):
         h = pose["hands"][side]
         assert h["xy"].shape == (21, 2) and h["score"].shape == (21,) and h["xyz"].shape == (21, 3)
         np.testing.assert_allclose(h["xyz"][-1], pose["xyz"][{"right": 10, "left": 9}[side]], atol=1e-5)
+        ratio = np.linalg.norm(h["xyz"][:20] - h["xyz"][PARENT], axis=1) / BONE_LENGTHS  # rigid fingers: one scale
+        assert np.ptp(ratio) < 1e-4 and SCALE_RANGE[0] - 1e-6 <= ratio[0] <= SCALE_RANGE[1] + 1e-6
     with pytest.raises(ValueError):
         PosePipeline(MODELS / "obt-body-v0.4.0-small.onnx", lambda rgb: None, hand_model=hand)
+
+
+def test_rigid_hand():
+    """Rigid fingers: bone directions kept, lengths = BONE_LENGTHS x scale; 2D bones only ever shortened."""
+    from open_body_tracker.hands import BONE_LENGTHS, PARENT, cap_2d, hand_scale, rigid_hand
+    rng = np.random.default_rng(6)
+    xyz = rng.normal(size=(21, 3)) * 0.05
+    xyz[-1] = 0
+    rigid = rigid_hand(xyz, 1.1)
+    np.testing.assert_allclose(np.linalg.norm(rigid[:20] - rigid[PARENT], axis=1), BONE_LENGTHS * 1.1, atol=1e-6)
+    d0, d1 = xyz[:20] - xyz[PARENT], rigid[:20] - rigid[PARENT]
+    np.testing.assert_allclose((d0 * d1).sum(1) / np.linalg.norm(d0, axis=1) / np.linalg.norm(d1, axis=1), 1, atol=1e-6)
+    assert hand_scale(rigid) == pytest.approx(1.1) and hand_scale(rigid * 10) == pytest.approx(1.2)
+    xy = rng.normal(size=(21, 2)) * 30 + 200
+    capped = cap_2d(xy, rigid)
+    assert (np.linalg.norm(capped[:20] - capped[PARENT], axis=1) <= np.linalg.norm(xy[:20] - xy[PARENT], axis=1) + 1e-6).all()

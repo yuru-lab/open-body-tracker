@@ -9,6 +9,12 @@ placed at the body's wrist, so the hands share the body's origin.
 A hand is skipped when the body's wrist score is under `min_wrist_score` (the wrist is out of view or hidden). The
 hand points' own scores are the SimCC peak logits: low for blurred or tiny hands, but they do not tell hidden fingers
 from visible ones (the model always predicts every finger).
+
+Rigid fingers (v0.5.1, on by default): the hand model predicts each point on its own, so a hidden or blurred hand can
+come out with fingers of the wrong length. The pipeline keeps the predicted bone directions and rebuilds the hand from
+the wrist with fixed bone lengths: BONE_LENGTHS (the median of the training labels) times one scale per hand, estimated
+from the frames and kept within SCALE_RANGE. The 2D bones are shortened, never lengthened, where they are longer than
+the 3D bone can look in the image.
 """
 import cv2
 import numpy as np
@@ -23,8 +29,48 @@ NAMES = tuple(f"{f}_{j}" for f in FINGERS for j in JOINTS.get(f, ("tip", "dip", 
 WRIST = len(NAMES) - 1
 EDGES = [(4 * f + k, 4 * f + k + 1) for f in range(5) for k in range(3)] + [(4 * f + 3, WRIST) for f in range(5)]
 BODY_WRIST = {"right": 10, "left": 9}  # COCO rows of the person model
+PARENT = [p for f in range(5) for p in (4 * f + 1, 4 * f + 2, 4 * f + 3, WRIST)]  # bone k: point k -> PARENT[k]
+OUTWARD = [k for f in range(5) for k in (4 * f + 3, 4 * f + 2, 4 * f + 1, 4 * f)]  # wrist to tips
+# metres, bone k (point k to PARENT[k]); medians over the 106,664 training hand labels (SAM 3D Body hand decoder)
+BONE_LENGTHS = np.array([0.0237, 0.0325, 0.0304, 0.0378, 0.0195, 0.0232, 0.0362, 0.0798, 0.0206, 0.0245, 0.0402,
+                         0.0780, 0.0201, 0.0247, 0.0363, 0.0725, 0.0180, 0.0185, 0.0279, 0.0696], np.float32)
+SCALE_RANGE = (0.85, 1.2)
+PROJECTED_SLACK = 1.2  # a 2D bone may be at most this times the longest image length its 3D bone can have
 INPUT, CONTEXT = 140, 2.0
 CENTRE = (INPUT / 2, INPUT / 2)
+
+
+def rigid_hand(xyz, scale):
+    """(21, 3) wrist-relative points -> the same bone directions with lengths BONE_LENGTHS * scale."""
+    out = np.zeros_like(xyz)
+    out[WRIST] = xyz[WRIST]
+    for k in OUTWARD:
+        d = xyz[k] - xyz[PARENT[k]]
+        n = float(np.linalg.norm(d))
+        out[k] = out[PARENT[k]] + (d / n if n > 1e-9 else 0.0) * BONE_LENGTHS[k] * scale
+    return out
+
+
+def hand_scale(xyz):
+    """One scale per hand from its predicted bone lengths (median ratio to BONE_LENGTHS), within SCALE_RANGE."""
+    lengths = np.linalg.norm(xyz[:20] - xyz[PARENT], axis=1)
+    return float(np.clip(np.median(lengths / BONE_LENGTHS), *SCALE_RANGE))
+
+
+def cap_2d(xy, xyz):
+    """Shorten 2D bones that are longer than their (rigid) 3D bone can look: pixels per metre at the hand from the
+    longer 2D / 3D bone ratios (bones nearly parallel to the image), then each bone capped at PROJECTED_SLACK x that x
+    its 3D length; the points beyond a shortened bone move with it."""
+    lengths3 = np.linalg.norm(xyz[:20] - xyz[PARENT], axis=1)
+    offsets = xy[:20] - xy[PARENT]
+    lengths2 = np.linalg.norm(offsets, axis=1)
+    per_metre = float(np.percentile(lengths2 / np.maximum(lengths3, 1e-6), 80))
+    limit = PROJECTED_SLACK * per_metre * lengths3
+    factor = np.where(lengths2 > limit, limit / np.maximum(lengths2, 1e-6), 1.0)
+    out = xy.copy()
+    for k in OUTWARD:
+        out[k] = out[PARENT[k]] + offsets[k] * factor[k]
+    return out
 
 
 def hand_affine(points):
@@ -37,15 +83,17 @@ def hand_affine(points):
 
 
 class HandPass:
-    def __init__(self, session, smoothing=True, min_wrist_score=3.0):
-        """session: an onnxruntime session of an obt-hand-*.onnx file."""
-        self.session, self.min_wrist_score = session, min_wrist_score
+    def __init__(self, session, smoothing=True, min_wrist_score=3.0, rigid=True):
+        """session: an onnxruntime session of an obt-hand-*.onnx file. rigid: fixed finger lengths (see above)."""
+        self.session, self.min_wrist_score, self.rigid = session, min_wrist_score, rigid
         self.filters = {side: dict(xy=OneEuro(0.65, 0.006), xyz=OneEuro(0.65, 0.5)) for side in SIDES} if smoothing else None
+        self.scale = {side: None for side in SIDES}
 
-    def reset(self):
-        if self.filters:
-            for side in self.filters.values():
-                for f in side.values():
+    def reset(self, side=None):
+        for s in SIDES if side is None else (side,):
+            self.scale[s] = None
+            if self.filters:
+                for f in self.filters[s].values():
                     f.reset()
 
     def __call__(self, rgb, hand_points, body_score, body_xyz, focal=None, now=0.0):
@@ -56,9 +104,7 @@ class HandPass:
         out, crops, jobs = {side: None for side in SIDES}, [], []
         for i, side in enumerate(SIDES):
             if body_score[BODY_WRIST[side]] < self.min_wrist_score:
-                if self.filters:
-                    for f in self.filters[side].values():
-                        f.reset()
+                self.reset(side)
                 continue
             matrix = hand_affine(hand_points[i])
             flags = cv2.INTER_AREA if matrix[0, 0] < 1 else cv2.INTER_LINEAR
@@ -79,6 +125,12 @@ class HandPass:
             z = ray_to_camera(z, inverse, width, height, focal, centre=CENTRE)
             if self.filters:
                 p, z = self.filters[side]["xy"](p, now), self.filters[side]["xyz"](z, now)
+            if self.rigid:  # after the filter, so the lengths stay exact
+                observed = hand_scale(z)
+                previous = self.scale[side]
+                self.scale[side] = observed if previous is None else 0.9 * previous + 0.1 * observed
+                z = rigid_hand(z, self.scale[side])
+                p = cap_2d(p, z)
             x0, y0 = inverse[:, 2]
             box = [float(x0), float(y0), INPUT * float(inverse[0, 0]), INPUT * float(inverse[1, 1])]
             out[side] = dict(xy=p, score=s, xyz=z + body_xyz[BODY_WRIST[side]], box=box)

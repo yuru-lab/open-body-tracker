@@ -157,12 +157,45 @@ async function estimate(box) {
 const HAND = 21, HAND_INPUT = 140, HAND_SIDES = ['right', 'left'], BODY_WRIST = { right: 10, left: 9 };
 const HAND_EDGES = [];
 for (let f = 0; f < 5; f++) { for (let k = 0; k < 3; k++) HAND_EDGES.push([4 * f + k, 4 * f + k + 1]); HAND_EDGES.push([4 * f + 3, 20]); }
+// Rigid fingers (v0.5.1, as hands.py): keep the predicted bone directions, fixed lengths BONE_LENGTHS x one scale per
+// hand; 2D bones shortened (never lengthened) where longer than their 3D bone can look in the image.
+const PARENT = [], OUTWARD = [];
+for (let f = 0; f < 5; f++) { PARENT.push(4 * f + 1, 4 * f + 2, 4 * f + 3, 20); OUTWARD.push(4 * f + 3, 4 * f + 2, 4 * f + 1, 4 * f); }
+const BONE_LENGTHS = [0.0237, 0.0325, 0.0304, 0.0378, 0.0195, 0.0232, 0.0362, 0.0798, 0.0206, 0.0245, 0.0402,
+  0.0780, 0.0201, 0.0247, 0.0363, 0.0725, 0.0180, 0.0185, 0.0279, 0.0696];
+const SCALE_RANGE = [0.85, 1.2], PROJECTED_SLACK = 1.2;
+const median = (v) => { const a = [...v].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+const percentile = (v, q) => { const a = [...v].sort((x, y) => x - y), i = (a.length - 1) * q, lo = Math.floor(i); return a[lo] + (a[Math.min(lo + 1, a.length - 1)] - a[lo]) * (i - lo); };
+const handScales = { right: null, left: null };
+function rigidHand(z, scale) {  // z: flat 21 x 3, wrist-relative
+  const out = new Array(63).fill(0);
+  for (let i = 0; i < 3; i++) out[60 + i] = z[60 + i];
+  for (const k of OUTWARD) {
+    const p = PARENT[k], d = [0, 1, 2].map((i) => z[3 * k + i] - z[3 * p + i]), n = Math.hypot(...d);
+    for (let i = 0; i < 3; i++) out[3 * k + i] = out[3 * p + i] + (n > 1e-9 ? d[i] / n : 0) * BONE_LENGTHS[k] * scale;
+  }
+  return out;
+}
+function boneLengths(v, dims) {
+  return PARENT.map((p, k) => Math.hypot(...Array.from({ length: dims }, (_, i) => v[dims * k + i] - v[dims * p + i])));
+}
+function cap2d(xy, z) {  // xy: flat 21 x 2 image px, z: flat 21 x 3 (rigid)
+  const l3 = boneLengths(z, 3), l2 = boneLengths(xy, 2);
+  const perMetre = percentile(l2.map((v, k) => v / Math.max(l3[k], 1e-6)), 0.8);
+  const offsets = PARENT.map((p, k) => [xy[2 * k] - xy[2 * p], xy[2 * k + 1] - xy[2 * p + 1]]);
+  const out = xy.slice();
+  for (const k of OUTWARD) {
+    const limit = PROJECTED_SLACK * perMetre * l3[k], f = l2[k] > limit ? limit / Math.max(l2[k], 1e-6) : 1, p = PARENT[k];
+    out[2 * k] = out[2 * p] + offsets[k][0] * f; out[2 * k + 1] = out[2 * p + 1] + offsets[k][1] * f;
+  }
+  return out;
+}
 const handCanvas = new OffscreenCanvas(HAND_INPUT, HAND_INPUT), handCtx = handCanvas.getContext('2d', { willReadFrequently: true });
 
 async function estimateHands(result, t, smooth) {
   const jobs = [], plane = HAND_INPUT * HAND_INPUT;
   HAND_SIDES.forEach((side, h) => {
-    if (result.score[BODY_WRIST[side]] < threshold('jointThreshold')) { handFilters[side].xy.reset(); handFilters[side].xyz.reset(); return; }
+    if (result.score[BODY_WRIST[side]] < threshold('jointThreshold')) { handFilters[side].xy.reset(); handFilters[side].xyz.reset(); handScales[side] = null; return; }
     const pts = result.handPoints[h];
     let [l, tp, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const [x, y] of pts) { l = Math.min(l, x); tp = Math.min(tp, y); r = Math.max(r, x); b = Math.max(b, y); }
@@ -197,7 +230,11 @@ async function estimateHands(result, t, smooth) {
       const p = [m * out.xyz.data[3 * o], out.xyz.data[3 * o + 1], out.xyz.data[3 * o + 2]];
       xyz.push(...[0, 1, 2].map((j) => p[0] * turn[0][j] + p[1] * turn[1][j] + p[2] * turn[2][j]));
     }
-    const fxy = smooth ? handFilters[side].xy.filter(xy, t) : xy, fxyz = smooth ? handFilters[side].xyz.filter(xyz, t) : xyz;
+    let fxy = smooth ? handFilters[side].xy.filter(xy, t) : xy, fxyz = smooth ? handFilters[side].xyz.filter(xyz, t) : xyz;
+    const observed = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], median(boneLengths(fxyz, 3).map((v, k) => v / BONE_LENGTHS[k]))));
+    handScales[side] = handScales[side] === null ? observed : 0.9 * handScales[side] + 0.1 * observed;
+    fxyz = rigidHand(fxyz, handScales[side]);
+    fxy = cap2d(fxy, fxyz);
     const wrist = result.xyz[BODY_WRIST[side]];
     hands[side] = { xy: Array.from({ length: HAND }, (_, k) => [fxy[2 * k], fxy[2 * k + 1]]),
       xyz: Array.from({ length: HAND }, (_, k) => [0, 1, 2].map((i) => fxyz[3 * k + i] + wrist[i])) };
@@ -416,6 +453,7 @@ async function start() {
   await listCameras(stream.getVideoTracks()[0].getSettings().deviceId);
   filters.xy.reset(); filters.xyz.reset(); anchor.reset();
   for (const f of Object.values(handFilters)) { f.xy.reset(); f.xyz.reset(); }
+  handScales.right = handScales.left = null;
   running = true;
   $('start').disabled = false; $('start').textContent = 'Stop';
   if (backend === 'wasm') status(`WebGPU is not available; running ${wanted} on the CPU (${cpuThreads()}).`);

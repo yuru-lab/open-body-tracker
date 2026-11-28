@@ -101,7 +101,9 @@ In live use YOLOX-nano sometimes locks onto chairs; switch to YOLOX-tiny if that
 - Hands (v0.5.0) are a beta. We have not found a public hand benchmark whose licence lets us publish results, so no
   hand accuracy is reported; the hand recipe was chosen on results we cannot publish. Each hand is seen only through
   its 140×140 crop: far-away hands are rough, and when the person model misplaces a hand the crop misses it. Every
-  finger is always predicted, hidden or not; a hand is dropped only when the body's wrist score is low. The hand
+  finger is always predicted, hidden or not; a hand is dropped only when the body's wrist score is low. From v0.5.1
+  the pipeline keeps the finger lengths fixed (bone directions from the model), which steadies hidden or blurred
+  hands but does not tell where a hidden finger really is. The hand
   labels come from SAM 3D Body and were checked automatically, not by people.
 - Trained on still photos and single video frames; there is no temporal model (the demos use a One Euro filter).
 - v0.4.0: the 3D orientation in camera axes depends on the focal length; with the default assumption (65°
