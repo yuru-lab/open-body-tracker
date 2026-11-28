@@ -1,6 +1,6 @@
 // Flip test, the same computation as src/open_body_tracker/flip.py. Models up to v0.3.0: average the classifier outputs
 // of a crop and of its mirror image (mirror: x and X bins reversed, left/right points swapped), then decode (flipDecode).
-// v0.4.0 models: average the decoded outputs (mirror: x -> width - 1 - x, X -> -X, left/right swapped; flipOutputs).
+// v0.4.0 and later models: average the decoded outputs (mirror: x -> width - 1 - x, X -> -X, left/right swapped; flipOutputs).
 const FLIP = [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15, 20, 21, 22, 17, 18, 19];
 const SIMCC_SPLIT = 2, METRIC_BINS = 300, METRIC_RANGE = 1.5;
 

@@ -1,4 +1,4 @@
-"""Ray frame -> camera axes for v0.4.0 models.
+"""Ray frame -> camera axes for v0.4.0 and later models.
 
 From v0.4.0 the 3D output is in the crop's ray frame: the camera turned (by the smallest rotation) to look straight
 through the crop centre. The crop alone shows the person as that turned camera sees them, so the network does not need
