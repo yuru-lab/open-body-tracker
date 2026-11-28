@@ -36,6 +36,15 @@ fetch(model_file("v0.3.0", fp16=True))
 The browser demo uses v0.5.0-small on WebGPU and switches to the INT8 file of the chosen model on the CPU when
 WebGPU is not available.
 
+## What changed in v0.5.1
+
+- **Rigid fingers** (pipeline only; the model files are those of v0.5.0). The hand model predicts each point on its
+  own, so a hidden or blurred hand could come out with fingers of the wrong length. The Python pipeline and the
+  browser demo now keep the predicted bone directions and rebuild each hand from the wrist with fixed bone lengths:
+  the median lengths of the training labels times one scale per hand (estimated over the frames, 0.85–1.2). 2D bones
+  are shortened where they are longer than their 3D bone can look in the image. `HandPass(..., rigid=False)` turns it
+  off. See [Hands](#hands-beta).
+
 ## What changed in v0.5.0
 
 - **Hands (beta).** A second pass finds 21 points per hand (see [Hands](#hands-beta)). The person model got 42 extra
@@ -155,6 +164,9 @@ and in metres.
    and 21-point head: 2D in hand-crop pixels and 3D relative to the wrist, in the hand crop's ray frame.
 4. The pipeline turns the 3D into camera axes as it does the body, places it at the body's wrist and smooths it with
    a One Euro filter.
+5. From v0.5.1 the fingers are rigid: the predicted bone directions are kept and each hand is rebuilt from the wrist
+   with fixed bone lengths (the training labels' median lengths times one scale per hand, estimated over the frames
+   and kept within 0.85–1.2), so fingers no longer stretch or shrink when a hand is hidden or blurred.
 
 ```python
 pipeline = PosePipeline(fetch(model_file()), detector, hand_model=fetch(hand_model_file()))
