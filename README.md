@@ -10,10 +10,11 @@
   <a href="docs/MODELS.md">Benchmarks</a>
 </p>
 
-<p align="center"><img src="docs/sample-aspset.gif" alt="2D skeleton on the video and the 3D prediction next to the reference" width="800"></p>
+<p align="center"><img src="docs/sample-aspset.gif" alt="2D skeleton and hands on the video and the 3D prediction next to the reference" width="800"></p>
 
 <p align="center"><sub>A person never used in training (<a href="https://github.com/anibali/aspset-510">ASPset-510</a>, CC0).
-Grey: reference 3D. Colour: obt-body-v0.4.0-small, one camera, ASPset person boxes, no smoothing.<br>PA-MPJPE is 59 mm in this clip and 50.3 mm across the held-out ASPset recordings.</sub></p>
+Grey: reference 3D (body only). Colour: obt-body-v0.5.0-small with the hands (lighter lines), one camera, ASPset person
+boxes, no smoothing.<br>PA-MPJPE is 60 mm in this clip and 50.1 mm across the held-out ASPset recordings.</sub></p>
 
 ## Models
 
