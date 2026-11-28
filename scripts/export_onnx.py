@@ -7,7 +7,7 @@ Outputs "xy":   float32 (N, 23, 2)  keypoints in crop pixels
                                     (v0.4.0: hip midpoint at 0, in the crop's ray frame, see open_body_tracker.geometry)
         "logits_x", "logits_y", "logits_X", "logits_Y", "logits_Z": the raw classifier outputs (N, 23, bins), used
         by the flip test of models up to v0.3.0 (open_body_tracker.flip), which averages them with those of the
-        mirrored crop; v0.4.0 models average the decoded outputs instead (their 3D goes through the rigid skeleton)
+        mirrored crop; v0.4.0 and later models average the decoded outputs instead (their 3D goes through the rigid skeleton)
 Metadata (v0.4.0): obt.frame = "ray", obt.flip = "outputs", and the model configuration.
 Hand models (v0.5.0) add to this graph
         "hand_xy":    float32 (N, 2, 21, 2) rough hand points in crop pixels (right hand, then left), for placing the
