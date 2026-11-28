@@ -2,7 +2,7 @@
 
 Models up to v0.3.0 average the classifier outputs, then decode: MMPose's SimCC flip test extended to the X/Y/Z heads
 (the mirror's x and X bins are reversed, both axes being symmetric around the crop centre / the hips, and left/right
-points are swapped). v0.4.0 models (ONNX metadata obt.flip = "outputs") average the decoded outputs instead, because
+points are swapped). v0.4.0 and later models (ONNX metadata obt.flip = "outputs") average the decoded outputs instead, because
 their 3D goes through the rigid skeleton: the mirror's x becomes 191 - x, its X becomes -X (exact in the ray frame),
 left/right swapped. Either way it roughly doubles the pose-model time; docs/MODELS.md lists what it gains.
 """
