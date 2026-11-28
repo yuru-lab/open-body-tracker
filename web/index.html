@@ -13,13 +13,15 @@
 <body>
   <header>
     <h1>open-body-tracker</h1>
-    <p>Single-camera full-body 3D pose in your browser (WebGPU). Video never leaves your device.</p>
+    <p>Single-camera full-body 3D pose, with hands, in your browser (WebGPU). Video never leaves your device.</p>
   </header>
   <form id="controls">
     <label>Camera <select id="camera"><option value="">Default camera</option></select></label>
-    <label title="obt-body-v0.4.0-small is the default; v0.4.0 (larger) is more accurate and slower. See docs/MODELS.md.">Model
+    <label title="obt-body-v0.5.0-small is the default and the only model with hands; v0.4.0 (larger) is the most accurate for the body and slower. See docs/MODELS.md.">Model
       <select id="model">
-        <option value="v0.4.0-small" selected>obt-body-v0.4.0-small (latest)</option>
+        <option value="v0.5.0-small" selected>obt-body-v0.5.0-small (latest, hands)</option>
+        <option value="v0.5.0-small-int8">obt-body-v0.5.0-small-int8 (CPU, hands)</option>
+        <option value="v0.4.0-small">obt-body-v0.4.0-small</option>
         <option value="v0.4.0">obt-body-v0.4.0 (larger, more accurate)</option>
         <option value="v0.4.0-small-int8">obt-body-v0.4.0-small-int8 (CPU)</option>
         <option value="v0.4.0-int8">obt-body-v0.4.0-int8 (CPU)</option>
@@ -28,7 +30,13 @@
         <option value="v0.1.0">obt-body-v0.1.0</option>
       </select>
     </label>
-    <label title="Also runs the mirrored image and averages both: slightly more accurate and steadier, about 2x slower.">Flip test
+    <label title="21 points per hand (beta), with the v0.5.0 models. Each hand is cut out and run through the hand model: about 1 more model run per frame.">Hands
+      <select id="hands">
+        <option value="on" selected>on (beta)</option>
+        <option value="off">off</option>
+      </select>
+    </label>
+    <label title="Also runs the mirrored image and averages both: slightly more accurate and steadier, about 2x slower. Not applied to the hands.">Flip test
       <select id="flip">
         <option value="off" selected>off</option>
         <option value="on">on (about 2x slower)</option>
@@ -74,12 +82,12 @@
     </label>
     <button id="start" type="submit">Start</button>
   </form>
-  <p id="status" role="status">Press Start. The first run downloads the model (190–380 MB, cached afterwards).</p>
+  <p id="status" role="status">Press Start. The first run downloads the models (about 60–380 MB, cached afterwards).</p>
   <div class="views">
     <canvas id="image" width="640" height="480" aria-label="Camera with 2D skeleton"></canvas>
     <canvas id="skeleton" width="480" height="480" aria-label="3D skeleton, drag to rotate"></canvas>
   </div>
-  <p class="hint">Blue = left, orange = right. Box: yellow = found by the detector, green dashed = following the body. Drag the 3D view to rotate. <span id="stats"></span></p>
+  <p class="hint">Blue = left, orange = right (hands in lighter shades). Box: yellow = found by the detector, green dashed = following the body. Drag the 3D view to rotate. <span id="stats"></span></p>
   <video id="video" playsinline muted hidden></video>
   <footer>
     Code and model weights: Apache-2.0 · trained in part on labels from
