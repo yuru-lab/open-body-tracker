@@ -428,6 +428,26 @@ async function stop(message = 'Stopped.') {
   status(message);
 }
 
+async function openCamera() {
+  const ask = (size) => navigator.mediaDevices.getUserMedia({
+    video: { deviceId: cameraChoice ? { exact: cameraChoice } : undefined, ...(size ? { width: 640, height: 480 } : {}) }, audio: false });
+  try {
+    return await ask(true);
+  } catch (error) {
+    if (error.name !== 'NotReadableError' && error.name !== 'OverconstrainedError') throw error;
+    await new Promise((resolve) => setTimeout(resolve, 500));  // a camera just released can need a moment
+    try {
+      return await ask(false);  // and some cameras refuse the 640x480 request
+    } catch (again) {
+      if (again.name === 'NotReadableError') {
+        throw new Error('the camera could not be opened. It may be in use by another app or tab (video call, OBS, '
+          + 'another tracker): close that, or choose another camera, then press Start.');
+      }
+      throw again;
+    }
+  }
+}
+
 async function start() {
   $('start').disabled = true;
   await halt();
@@ -447,9 +467,10 @@ async function start() {
   const wantedHand = model.hands && setting('hands') === 'on' ? model.hands[f16 ? 'f16' : 'f32'] : null;
   if (handName !== wantedHand) { hand = wantedHand ? await session(wantedHand, poseBackend) : null; handName = wantedHand; }
   if (detectorName !== $('detector').value) { detector = await session($('detector').value); detectorName = $('detector').value; }
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: { deviceId: cameraChoice ? { exact: cameraChoice } : undefined, width: 640, height: 480 }, audio: false });
-  if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
+  // Release the previous camera first: many cameras (and Windows drivers) open in one place at a time, and asking for
+  // the new one while the old one is still held fails with "Could not start video source".
+  if (video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
+  const stream = await openCamera();
   video.srcObject = stream;
   await video.play();
   $('image').width = 640; $('image').height = Math.round(640 * video.videoHeight / video.videoWidth);
