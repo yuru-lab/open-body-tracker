@@ -154,7 +154,7 @@ async function estimate(box) {
 // Each hand: a square crop of 2.0 x the extent of the person model's hand points, 140 x 140, a left hand mirrored
 // (the hand model sees right hands). Its 3D is relative to the wrist in the hand crop's ray frame; turned into camera
 // axes and placed at the body's wrist. A hand is skipped when the body's wrist is under the joint threshold.
-const HAND = 21, HAND_INPUT = 140, HAND_SIDES = ['right', 'left'], BODY_WRIST = { right: 10, left: 9 };
+const HAND = 21, HAND_INPUT = 140, HAND_SIDES = ['right', 'left'], BODY_WRIST = { right: 10, left: 9 }, BODY_ELBOW = { right: 8, left: 7 };
 const HAND_EDGES = [];
 for (let f = 0; f < 5; f++) { for (let k = 0; k < 3; k++) HAND_EDGES.push([4 * f + k, 4 * f + k + 1]); HAND_EDGES.push([4 * f + 3, 20]); }
 // Rigid fingers (v0.5.1, as hands.py): keep the predicted bone directions, fixed lengths BONE_LENGTHS x one scale per
@@ -164,7 +164,10 @@ for (let f = 0; f < 5; f++) { PARENT.push(4 * f + 1, 4 * f + 2, 4 * f + 3, 20); 
 const BONE_LENGTHS = [0.0237, 0.0325, 0.0304, 0.0378, 0.0195, 0.0232, 0.0362, 0.0798, 0.0206, 0.0245, 0.0402,
   0.0780, 0.0201, 0.0247, 0.0363, 0.0725, 0.0180, 0.0185, 0.0279, 0.0696];
 const SCALE_RANGE = [0.85, 1.2], PROJECTED_SLACK = 1.2;
-const median = (v) => { const a = [...v].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+// Hand size from the body (v0.5.2, as hands.py): scale = FOREARM_TO_HAND x the body's elbow-to-wrist length (metres).
+const FOREARM_TO_HAND = 4.0;
+const forearmScale = (body, side) => Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0],
+  FOREARM_TO_HAND * Math.hypot(...[0, 1, 2].map((i) => body[BODY_WRIST[side]][i] - body[BODY_ELBOW[side]][i]))));
 const percentile = (v, q) => { const a = [...v].sort((x, y) => x - y), i = (a.length - 1) * q, lo = Math.floor(i); return a[lo] + (a[Math.min(lo + 1, a.length - 1)] - a[lo]) * (i - lo); };
 const handScales = { right: null, left: null };
 function rigidHand(z, scale) {  // z: flat 21 x 3, wrist-relative
@@ -231,7 +234,7 @@ async function estimateHands(result, t, smooth) {
       xyz.push(...[0, 1, 2].map((j) => p[0] * turn[0][j] + p[1] * turn[1][j] + p[2] * turn[2][j]));
     }
     let fxy = smooth ? handFilters[side].xy.filter(xy, t) : xy, fxyz = smooth ? handFilters[side].xyz.filter(xyz, t) : xyz;
-    const observed = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], median(boneLengths(fxyz, 3).map((v, k) => v / BONE_LENGTHS[k]))));
+    const observed = forearmScale(result.xyz, side);
     handScales[side] = handScales[side] === null ? observed : 0.9 * handScales[side] + 0.1 * observed;
     fxyz = rigidHand(fxyz, handScales[side]);
     fxy = cap2d(fxy, fxyz);

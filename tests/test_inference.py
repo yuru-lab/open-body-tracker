@@ -209,6 +209,8 @@ def test_pipeline_with_hands():
         np.testing.assert_allclose(h["xyz"][-1], pose["xyz"][{"right": 10, "left": 9}[side]], atol=1e-5)
         ratio = np.linalg.norm(h["xyz"][:20] - h["xyz"][PARENT], axis=1) / BONE_LENGTHS  # rigid fingers: one scale
         assert np.ptp(ratio) < 1e-4 and SCALE_RANGE[0] - 1e-6 <= ratio[0] <= SCALE_RANGE[1] + 1e-6
+        from open_body_tracker.hands import forearm_scale
+        assert ratio[0] == pytest.approx(forearm_scale(pose["xyz"], side), abs=1e-4)  # first frame: size from the forearm
     with pytest.raises(ValueError):
         PosePipeline(MODELS / "obt-body-v0.4.0-small.onnx", lambda rgb: None, hand_model=hand)
 
@@ -227,3 +229,13 @@ def test_rigid_hand():
     xy = rng.normal(size=(21, 2)) * 30 + 200
     capped = cap_2d(xy, rigid)
     assert (np.linalg.norm(capped[:20] - capped[PARENT], axis=1) <= np.linalg.norm(xy[:20] - xy[PARENT], axis=1) + 1e-6).all()
+
+
+def test_forearm_scale():
+    """Hand size from the body: FOREARM_TO_HAND x the elbow-to-wrist length, within SCALE_RANGE."""
+    from open_body_tracker.hands import FOREARM_TO_HAND, SCALE_RANGE, forearm_scale
+    body = np.zeros((23, 3))
+    body[7], body[9] = [0.3, 0, 0], [0.3, 0.24, 0]  # left elbow, left wrist: 24 cm forearm
+    body[8], body[10] = [-0.3, 0, 0], [-0.3, 0, 5.0]  # right forearm far too long -> clipped
+    assert forearm_scale(body, "left") == pytest.approx(np.clip(FOREARM_TO_HAND * 0.24, *SCALE_RANGE))
+    assert forearm_scale(body, "right") == pytest.approx(SCALE_RANGE[1])

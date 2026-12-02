@@ -36,6 +36,15 @@ fetch(model_file("v0.3.0", fp16=True))
 The browser demo uses v0.5.0-small on WebGPU and switches to the INT8 file of the chosen model on the CPU when
 WebGPU is not available.
 
+## What changed in v0.5.2
+
+- **Hand size from the body** (pipeline only; the model files are those of v0.5.0). The hand model's own guess of how
+  big a hand is in metres was poor: hands came out too small and their size wandered from frame to frame. The Python
+  pipeline and the browser demo now take each hand's size from the person model's forearm (elbow to wrist), which the
+  rigid body skeleton keeps steady: scale = 4.0 x forearm length in metres (the median ratio over the training hand
+  labels), within 0.85–1.2. Both hands get the same size. `HandPass(..., body_scale=False)` goes back to the v0.5.1
+  estimate.
+
 ## What changed in v0.5.1
 
 - **Rigid fingers** (pipeline only; the model files are those of v0.5.0). The hand model predicts each point on its
@@ -167,6 +176,8 @@ and in metres.
 5. From v0.5.1 the fingers are rigid: the predicted bone directions are kept and each hand is rebuilt from the wrist
    with fixed bone lengths (the training labels' median lengths times one scale per hand, estimated over the frames
    and kept within 0.85–1.2), so fingers no longer stretch or shrink when a hand is hidden or blurred.
+6. From v0.5.2 that one scale comes from the body's forearm length instead of the hand's own points, so the hand's
+   size follows the person's build and stays steady.
 
 ```python
 pipeline = PosePipeline(fetch(model_file()), detector, hand_model=fetch(hand_model_file()))
