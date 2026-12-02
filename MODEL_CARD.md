@@ -14,7 +14,7 @@ Earlier versions stay available; version history and all benchmarks: [docs/MODEL
 | Architecture | DINOv2 ViT-S/14 (v0.4.0-small) or ViT-B/14 (v0.4.0) on a 26×20 patch grid → 2-scale neck → RTMW-style SimCC head (2D) + 3 × 300-bin classifiers for X/Y/Z (1 cm bins, ±1.5 m) + a 4-number body-shape code. The 3D joints are rebuilt as a rigid skeleton (10 bone lengths from the shape code, left = right; bone directions from the X/Y/Z heads) in the crop's ray frame, then turned into camera axes with the camera's focal length (assumed when unknown) |
 | Hand pass (v0.5.0) | The person model's head has 42 more rows (rough hand points, used to place the hand crops; masked so the 23 body rows are unaffected). obt-hand runs the same ViT-S/14 on the hand crop (10×10 patches) with its own neck and 21-point head: SimCC 2D + 3 × 300-bin classifiers for wrist-relative 3D (±0.25 m, 1.7 mm bins) in the hand crop's ray frame |
 | Parameters | 31.6 M (v0.5.0-small person model) + 6.9 M (hand neck and head; the hand file also stores the shared backbone), 28.9 M (v0.4.0-small), 95.9 M (v0.4.0); v0.1.0 – v0.3.0: 95.6 M |
-| Files | `obt-body-v0.5.0-small.safetensors` (PyTorch, person model and hand pass), `.onnx` (fp32, 127 MB), `-fp16.onnx` (64 MB), `-int8.onnx` (64 MB); `obt-hand-v0.5.0-small.onnx` (115 MB), `-fp16.onnx` (58 MB), `-int8.onnx` (54 MB); `obt-body-v0.4.0-small.safetensors`, `.onnx` (116 MB), `-fp16.onnx` (58 MB), `-int8.onnx` (53 MB); `obt-body-v0.4.0.safetensors`, `.onnx` (384 MB), `-fp16.onnx` (192 MB), `-int8.onnx` (140 MB); earlier versions as before |
+| Files | `obt-body-v0.5.0-small.safetensors` (PyTorch, person model and hand pass), `.onnx` (fp32, 127 MB), `-fp16.onnx` (64 MB), `-int8.onnx` (64 MB); `obt-hand-v0.5.2-small.onnx` (114 MB), `-fp16.onnx` (57 MB), `-int8.onnx` (54 MB) (the weights of obt-hand-v0.5.0-small, whose files stay available); `obt-body-v0.4.0-small.safetensors`, `.onnx` (116 MB), `-fp16.onnx` (58 MB), `-int8.onnx` (53 MB); `obt-body-v0.4.0.safetensors`, `.onnx` (384 MB), `-fp16.onnx` (192 MB), `-int8.onnx` (140 MB); earlier versions as before |
 | License | **Apache-2.0** (all versions; see [docs/LICENSING.md](docs/LICENSING.md)) |
 
 ## Training (v0.5.0)
@@ -103,7 +103,8 @@ In live use YOLOX-nano sometimes locks onto chairs; switch to YOLOX-tiny if that
   its 140×140 crop: far-away hands are rough, and when the person model misplaces a hand the crop misses it. Every
   finger is always predicted, hidden or not; a hand is dropped only when the body's wrist score is low. From v0.5.1
   the pipeline keeps the finger lengths fixed (bone directions from the model), which steadies hidden or blurred
-  hands but does not tell where a hidden finger really is. The hand
+  hands but does not tell where a hidden finger really is. From v0.5.2 a hand's size is taken from the body's forearm
+  length, so it is only as right as the body's proportions and the average hand-to-forearm ratio. The hand
   labels come from SAM 3D Body and were checked automatically, not by people.
 - Trained on still photos and single video frames; there is no temporal model (the demos use a One Euro filter).
 - v0.4.0: the 3D orientation in camera axes depends on the focal length; with the default assumption (65°

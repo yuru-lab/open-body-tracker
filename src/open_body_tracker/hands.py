@@ -15,6 +15,11 @@ come out with fingers of the wrong length. The pipeline keeps the predicted bone
 the wrist with fixed bone lengths: BONE_LENGTHS (the median of the training labels) times one scale per hand, estimated
 from the frames and kept within SCALE_RANGE. The 2D bones are shortened, never lengthened, where they are longer than
 the 3D bone can look in the image.
+
+Hand size from the body (v0.5.2, on by default): the hand model's own guess of a hand's size in metres is poor (on
+EgoExo4D hands came out ~13% too small, and the size wandered by ~13% within a recording). The person model's skeleton is
+rigid, so its forearm (elbow to wrist) is steady; the hand scale is FOREARM_TO_HAND x that forearm length (both hands
+share it, as the body's left and right lengths are shared). body_scale=False goes back to the hand's own estimate.
 """
 import cv2
 import numpy as np
@@ -29,12 +34,16 @@ NAMES = tuple(f"{f}_{j}" for f in FINGERS for j in JOINTS.get(f, ("tip", "dip", 
 WRIST = len(NAMES) - 1
 EDGES = [(4 * f + k, 4 * f + k + 1) for f in range(5) for k in range(3)] + [(4 * f + 3, WRIST) for f in range(5)]
 BODY_WRIST = {"right": 10, "left": 9}  # COCO rows of the person model
+BODY_ELBOW = {"right": 8, "left": 7}
 PARENT = [p for f in range(5) for p in (4 * f + 1, 4 * f + 2, 4 * f + 3, WRIST)]  # bone k: point k -> PARENT[k]
 OUTWARD = [k for f in range(5) for k in (4 * f + 3, 4 * f + 2, 4 * f + 1, 4 * f)]  # wrist to tips
 # metres, bone k (point k to PARENT[k]); medians over the 106,664 training hand labels (SAM 3D Body hand decoder)
 BONE_LENGTHS = np.array([0.0237, 0.0325, 0.0304, 0.0378, 0.0195, 0.0232, 0.0362, 0.0798, 0.0206, 0.0245, 0.0402,
                          0.0780, 0.0201, 0.0247, 0.0363, 0.0725, 0.0180, 0.0185, 0.0279, 0.0696], np.float32)
 SCALE_RANGE = (0.85, 1.2)
+# hand scale (x BONE_LENGTHS) per metre of the body's forearm: median over the training hand labels, SAM 3D Body hand
+# decoder hand against the body teacher's forearm on the same person
+FOREARM_TO_HAND = 4.0
 PROJECTED_SLACK = 1.2  # a 2D bone may be at most this times the longest image length its 3D bone can have
 INPUT, CONTEXT = 140, 2.0
 CENTRE = (INPUT / 2, INPUT / 2)
@@ -55,6 +64,12 @@ def hand_scale(xyz):
     """One scale per hand from its predicted bone lengths (median ratio to BONE_LENGTHS), within SCALE_RANGE."""
     lengths = np.linalg.norm(xyz[:20] - xyz[PARENT], axis=1)
     return float(np.clip(np.median(lengths / BONE_LENGTHS), *SCALE_RANGE))
+
+
+def forearm_scale(body_xyz, side):
+    """Hand scale from the body's forearm (elbow to wrist, metres), within SCALE_RANGE."""
+    forearm = float(np.linalg.norm(body_xyz[BODY_WRIST[side]] - body_xyz[BODY_ELBOW[side]]))
+    return float(np.clip(FOREARM_TO_HAND * forearm, *SCALE_RANGE))
 
 
 def cap_2d(xy, xyz):
@@ -83,9 +98,10 @@ def hand_affine(points):
 
 
 class HandPass:
-    def __init__(self, session, smoothing=True, min_wrist_score=3.0, rigid=True):
-        """session: an onnxruntime session of an obt-hand-*.onnx file. rigid: fixed finger lengths (see above)."""
-        self.session, self.min_wrist_score, self.rigid = session, min_wrist_score, rigid
+    def __init__(self, session, smoothing=True, min_wrist_score=3.0, rigid=True, body_scale=True):
+        """session: an onnxruntime session of an obt-hand-*.onnx file. rigid: fixed finger lengths; body_scale: hand
+        size from the body's forearm, else from the hand's own points (see above)."""
+        self.session, self.min_wrist_score, self.rigid, self.body_scale = session, min_wrist_score, rigid, body_scale
         self.filters = {side: dict(xy=OneEuro(0.65, 0.006), xyz=OneEuro(0.65, 0.5)) for side in SIDES} if smoothing else None
         self.scale = {side: None for side in SIDES}
 
@@ -126,7 +142,7 @@ class HandPass:
             if self.filters:
                 p, z = self.filters[side]["xy"](p, now), self.filters[side]["xyz"](z, now)
             if self.rigid:  # after the filter, so the lengths stay exact
-                observed = hand_scale(z)
+                observed = forearm_scale(body_xyz, side) if self.body_scale else hand_scale(z)
                 previous = self.scale[side]
                 self.scale[side] = observed if previous is None else 0.9 * previous + 0.1 * observed
                 z = rigid_hand(z, self.scale[side])

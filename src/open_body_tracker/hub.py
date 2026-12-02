@@ -23,9 +23,11 @@ MODELS = {
 }
 DEFAULT_MODEL = "v0.5.0-small"
 # Hand models (21 points per hand), each used with the person model of the same key.
+# v0.5.2: the same weights as obt-hand-v0.5.0-small with the position-embedding resize precomputed (some WebGPU
+# stacks cannot compile the bicubic Resize shader); outputs are identical.
 HAND_MODELS = {
-    "v0.5.0-small": "obt-hand-v0.5.0-small",
-    "v0.5.0-small-int8": "obt-hand-v0.5.0-small-int8",
+    "v0.5.0-small": "obt-hand-v0.5.2-small",
+    "v0.5.0-small-int8": "obt-hand-v0.5.2-small-int8",
 }
 # Names used before this rule. obt-body-v1/v2.* and obt-h3c.* (v0.1.0's first name; no logit outputs, so no flip test)
 # stay on Hugging Face for old code.
@@ -35,6 +37,9 @@ FILES = {
     "obt-body-v0.5.0-small.onnx": (HF + "obt-body-v0.5.0-small.onnx", "fd1b21f4fcbfff29c42a63d09a7d32bce4de6578352389462a9ac2cda8f8213d"),
     "obt-body-v0.5.0-small-fp16.onnx": (HF + "obt-body-v0.5.0-small-fp16.onnx", "9137b1335b9e792adf51dca1fcd9515fe365fd01741b7ac395d33f2f974e63ca"),
     "obt-body-v0.5.0-small-int8.onnx": (HF + "obt-body-v0.5.0-small-int8.onnx", "cd74537e5f50880b2bc7b236dbfec1e6b36b26ab60bbbb5d92a40e5a88eb45cc"),
+    "obt-hand-v0.5.2-small.onnx": (HF + "obt-hand-v0.5.2-small.onnx", "acdfef4f561633d5f873e5b58a7fef44e4adbc4beb8ba7b78e66d8bf38414625"),
+    "obt-hand-v0.5.2-small-fp16.onnx": (HF + "obt-hand-v0.5.2-small-fp16.onnx", "1cbc3fb6f93f847d6b24d3427389a2d5184dd71786db46661191844911582465"),
+    "obt-hand-v0.5.2-small-int8.onnx": (HF + "obt-hand-v0.5.2-small-int8.onnx", "74a7132a96695217e5afc855aa3ffd2334ac796b767e10efbdecb606447a50f2"),
     "obt-hand-v0.5.0-small.onnx": (HF + "obt-hand-v0.5.0-small.onnx", "a25abc8641b627f4cec3e4d633e650321a981e701523f79cc3e48bcee9dbe31b"),
     "obt-hand-v0.5.0-small-fp16.onnx": (HF + "obt-hand-v0.5.0-small-fp16.onnx", "1eab21d8b6fe36c2c3e3be702ab51a29e19fa112368cc90dc199fe1220422a70"),
     "obt-hand-v0.5.0-small-int8.onnx": (HF + "obt-hand-v0.5.0-small-int8.onnx", "74a7132a96695217e5afc855aa3ffd2334ac796b767e10efbdecb606447a50f2"),
@@ -74,7 +79,7 @@ def model_file(version=DEFAULT_MODEL, fp16=False):
 
 
 def hand_model_file(version=DEFAULT_MODEL, fp16=False):
-    """A key of HAND_MODELS -> the hand model's ONNX file name, e.g. obt-hand-v0.5.0-small.onnx."""
+    """A key of HAND_MODELS -> the hand model's ONNX file name, e.g. obt-hand-v0.5.2-small.onnx."""
     version = ALIASES.get(version, version)
     if version not in HAND_MODELS:
         raise ValueError(f"model version {version!r} has no hand model; choose from {', '.join(HAND_MODELS)}")

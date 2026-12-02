@@ -7,7 +7,7 @@ models `obt-hand-<tag>[-small][-fp16|-int8]`.
 |---|---|:-:|---|
 | **obt-body-v0.5.0-small** | `.onnx` (fp32), `-fp16.onnx`, `.safetensors` | ✓ | v0.4.0-small with rough hand points added for placing the hand crops; body 3D a little better, 2D AP 0.8 lower. The `.safetensors` file also holds the hand model |
 | **obt-body-v0.5.0-small-int8** | `-int8.onnx` | | v0.5.0-small quantized to INT8 for CPU |
-| **obt-hand-v0.5.0-small** (beta) | `.onnx` (fp32), `-fp16.onnx`, `-int8.onnx` | | 21 points per hand in 2D and 3D, from a 140×140 hand crop. Runs after obt-body-v0.5.0-small (same backbone weights, own head) |
+| **obt-hand-v0.5.2-small** (beta; same weights as obt-hand-v0.5.0-small) | `.onnx` (fp32), `-fp16.onnx`, `-int8.onnx` | | 21 points per hand in 2D and 3D, from a 140×140 hand crop. Runs after obt-body-v0.5.0-small (same backbone weights, own head) |
 | obt-body-v0.4.0-small | `.onnx` (fp32), `-fp16.onnx`, `.safetensors` | | ViT-S/14, 29 M parameters. About as fast as v0.3.0, 3D error down by a quarter |
 | **obt-body-v0.4.0-small-int8** | `-int8.onnx` | | v0.4.0-small quantized to INT8 for CPU |
 | **obt-body-v0.4.0** | `.onnx` (fp32), `-fp16.onnx`, `.safetensors` | | ViT-B/14, 96 M parameters. The most accurate; more accurate than InstantHMR medium-commercial on unseen Harmony4D sessions. About 2× slower on CPU |
@@ -25,7 +25,7 @@ v0.2.0, `obt-body-v1.*` = v0.1.0, `obt-h3c.*` = v0.1.0 without the logit outputs
 ```python
 from open_body_tracker.hub import fetch, hand_model_file, model_file
 fetch(model_file())                        # models/obt-body-v0.5.0-small.onnx (default)
-fetch(hand_model_file())                   # models/obt-hand-v0.5.0-small.onnx
+fetch(hand_model_file())                   # models/obt-hand-v0.5.2-small.onnx
 fetch(model_file("v0.4.0"))                # the larger model (no hands)
 fetch(model_file("v0.4.0-small-int8"))     # CPU
 fetch(model_file("v0.3.0", fp16=True))
@@ -35,6 +35,20 @@ fetch(model_file("v0.3.0", fp16=True))
 `uv run obt-demo --hands` and the **Hands** menu of the browser demo (on by default) add the hands.
 The browser demo uses v0.5.0-small on WebGPU and switches to the INT8 file of the chosen model on the CPU when
 WebGPU is not available.
+
+## What changed in v0.5.2
+
+- **Hand size from the body** (pipeline only; the model files are those of v0.5.0). The hand model's own guess of how
+  big a hand is in metres was poor: hands came out too small and their size wandered from frame to frame. The Python
+  pipeline and the browser demo now take each hand's size from the person model's forearm (elbow to wrist), which the
+  rigid body skeleton keeps steady: scale = 4.0 x forearm length in metres (the median ratio over the training hand
+  labels), within 0.85–1.2. Both hands get the same size. `HandPass(..., body_scale=False)` goes back to the v0.5.1
+  estimate.
+- **Hand model files for WebGPU** (obt-hand-v0.5.2-small: the weights of obt-hand-v0.5.0-small, identical outputs).
+  Some browsers could not run the hand model on WebGPU ("Invalid ShaderModule ResizeBiCubic"): the file resized its
+  position embedding with a bicubic Resize at every run. The v0.5.2 files store the resized embedding instead.
+- **Camera start in the browser demo**: the previous camera is released before another is opened, with one retry, and
+  a camera held by another app or tab gets a clear message instead of "Could not start video source".
 
 ## What changed in v0.5.1
 
@@ -160,13 +174,15 @@ and in metres.
 1. The person model gives rough hand points (`hand_xy`) from the 256×192 person crop.
 2. Each hand gets a square crop of 2.0 × the extent of those points, resized to 140×140 (10×10 patches). A left hand
    is mirrored first: the hand model sees right hands only.
-3. obt-hand-v0.5.0-small runs the person model's backbone (same weights, stored again in its file) with its own neck
+3. obt-hand-v0.5.2-small (weights of v0.5.0) runs the person model's backbone (same weights, stored again in its file) with its own neck
    and 21-point head: 2D in hand-crop pixels and 3D relative to the wrist, in the hand crop's ray frame.
 4. The pipeline turns the 3D into camera axes as it does the body, places it at the body's wrist and smooths it with
    a One Euro filter.
 5. From v0.5.1 the fingers are rigid: the predicted bone directions are kept and each hand is rebuilt from the wrist
    with fixed bone lengths (the training labels' median lengths times one scale per hand, estimated over the frames
    and kept within 0.85–1.2), so fingers no longer stretch or shrink when a hand is hidden or blurred.
+6. From v0.5.2 that one scale comes from the body's forearm length instead of the hand's own points, so the hand's
+   size follows the person's build and stays steady.
 
 ```python
 pipeline = PosePipeline(fetch(model_file()), detector, hand_model=fetch(hand_model_file()))

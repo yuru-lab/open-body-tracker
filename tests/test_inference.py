@@ -94,7 +94,7 @@ def test_flip_test_matches_logit_average():
 def test_model_names():
     from open_body_tracker.hub import FILES, HAND_MODELS, MODELS, hand_model_file, model_file
     assert model_file() == "obt-body-v0.5.0-small.onnx" and model_file("v0.4.0", fp16=True) == "obt-body-v0.4.0-fp16.onnx"
-    assert hand_model_file() == "obt-hand-v0.5.0-small.onnx" and hand_model_file(fp16=True) == "obt-hand-v0.5.0-small-fp16.onnx"
+    assert hand_model_file() == "obt-hand-v0.5.2-small.onnx" and hand_model_file(fp16=True) == "obt-hand-v0.5.2-small-fp16.onnx"
     assert all(v in MODELS and hand_model_file(v) in FILES for v in HAND_MODELS)
     with pytest.raises(ValueError):
         hand_model_file("v0.4.0-small")
@@ -163,9 +163,9 @@ def test_hand_crop_geometry():
 
 def test_hand_model_matches_pytorch():
     """obt-hand ONNX == the PyTorch hand pass; the body rows of a hand model == the same weights without hand rows."""
-    weights, hand = MODELS / "obt-body-v0.5.0-small.safetensors", MODELS / "obt-hand-v0.5.0-small.onnx"
+    weights, hand = MODELS / "obt-body-v0.5.0-small.safetensors", MODELS / "obt-hand-v0.5.2-small.onnx"
     if not weights.exists() or not hand.exists():
-        pytest.skip("needs models/obt-body-v0.5.0-small.safetensors and models/obt-hand-v0.5.0-small.onnx")
+        pytest.skip("needs models/obt-body-v0.5.0-small.safetensors and models/obt-hand-v0.5.2-small.onnx")
     torch = pytest.importorskip("torch")
     import dataclasses
     import onnxruntime as ort
@@ -194,9 +194,9 @@ def test_hand_model_matches_pytorch():
 
 def test_pipeline_with_hands():
     """End to end on a blank frame with a fixed person box: both hands come back with 21 points each."""
-    body, hand = MODELS / "obt-body-v0.5.0-small.onnx", MODELS / "obt-hand-v0.5.0-small.onnx"
+    body, hand = MODELS / "obt-body-v0.5.0-small.onnx", MODELS / "obt-hand-v0.5.2-small.onnx"
     if not body.exists() or not hand.exists():
-        pytest.skip("needs models/obt-body-v0.5.0-small.onnx and models/obt-hand-v0.5.0-small.onnx")
+        pytest.skip("needs models/obt-body-v0.5.0-small.onnx and models/obt-hand-v0.5.2-small.onnx")
     from open_body_tracker.pipeline import PosePipeline
     pipeline = PosePipeline(body, lambda rgb: [200, 40, 240, 400], track=False, hand_model=hand)
     pipeline.hands.min_wrist_score = -1e9  # a blank frame has no confident wrist; force both hands through
@@ -209,6 +209,8 @@ def test_pipeline_with_hands():
         np.testing.assert_allclose(h["xyz"][-1], pose["xyz"][{"right": 10, "left": 9}[side]], atol=1e-5)
         ratio = np.linalg.norm(h["xyz"][:20] - h["xyz"][PARENT], axis=1) / BONE_LENGTHS  # rigid fingers: one scale
         assert np.ptp(ratio) < 1e-4 and SCALE_RANGE[0] - 1e-6 <= ratio[0] <= SCALE_RANGE[1] + 1e-6
+        from open_body_tracker.hands import forearm_scale
+        assert ratio[0] == pytest.approx(forearm_scale(pose["xyz"], side), abs=1e-4)  # first frame: size from the forearm
     with pytest.raises(ValueError):
         PosePipeline(MODELS / "obt-body-v0.4.0-small.onnx", lambda rgb: None, hand_model=hand)
 
@@ -227,3 +229,13 @@ def test_rigid_hand():
     xy = rng.normal(size=(21, 2)) * 30 + 200
     capped = cap_2d(xy, rigid)
     assert (np.linalg.norm(capped[:20] - capped[PARENT], axis=1) <= np.linalg.norm(xy[:20] - xy[PARENT], axis=1) + 1e-6).all()
+
+
+def test_forearm_scale():
+    """Hand size from the body: FOREARM_TO_HAND x the elbow-to-wrist length, within SCALE_RANGE."""
+    from open_body_tracker.hands import FOREARM_TO_HAND, SCALE_RANGE, forearm_scale
+    body = np.zeros((23, 3))
+    body[7], body[9] = [0.3, 0, 0], [0.3, 0.24, 0]  # left elbow, left wrist: 24 cm forearm
+    body[8], body[10] = [-0.3, 0, 0], [-0.3, 0, 5.0]  # right forearm far too long -> clipped
+    assert forearm_scale(body, "left") == pytest.approx(np.clip(FOREARM_TO_HAND * 0.24, *SCALE_RANGE))
+    assert forearm_scale(body, "right") == pytest.approx(SCALE_RANGE[1])

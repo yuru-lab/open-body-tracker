@@ -12,9 +12,9 @@ const HF = 'https://huggingface.co/Yurup/open-body-tracker/resolve/main/';
 // flip-test by averaging their decoded outputs. hands: the hand model run after this person model (v0.5.0).
 const POSE_MODELS = {
   'v0.5.0-small': { f16: 'obt-body-v0.5.0-small-fp16.onnx', f32: 'obt-body-v0.5.0-small.onnx', ray: true, int8: 'v0.5.0-small-int8',
-    hands: { f16: 'obt-hand-v0.5.0-small-fp16.onnx', f32: 'obt-hand-v0.5.0-small.onnx' } },
+    hands: { f16: 'obt-hand-v0.5.2-small-fp16.onnx', f32: 'obt-hand-v0.5.2-small.onnx' } },
   'v0.5.0-small-int8': { f16: 'obt-body-v0.5.0-small-int8.onnx', f32: 'obt-body-v0.5.0-small-int8.onnx', ray: true, cpu: true,
-    hands: { f16: 'obt-hand-v0.5.0-small-int8.onnx', f32: 'obt-hand-v0.5.0-small-int8.onnx' } },
+    hands: { f16: 'obt-hand-v0.5.2-small-int8.onnx', f32: 'obt-hand-v0.5.2-small-int8.onnx' } },
   'v0.4.0-small': { f16: 'obt-body-v0.4.0-small-fp16.onnx', f32: 'obt-body-v0.4.0-small.onnx', ray: true, int8: 'v0.4.0-small-int8' },
   'v0.4.0': { f16: 'obt-body-v0.4.0-fp16.onnx', f32: 'obt-body-v0.4.0.onnx', ray: true, int8: 'v0.4.0-int8' },
   'v0.4.0-small-int8': { f16: 'obt-body-v0.4.0-small-int8.onnx', f32: 'obt-body-v0.4.0-small-int8.onnx', ray: true, cpu: true },
@@ -154,7 +154,7 @@ async function estimate(box) {
 // Each hand: a square crop of 2.0 x the extent of the person model's hand points, 140 x 140, a left hand mirrored
 // (the hand model sees right hands). Its 3D is relative to the wrist in the hand crop's ray frame; turned into camera
 // axes and placed at the body's wrist. A hand is skipped when the body's wrist is under the joint threshold.
-const HAND = 21, HAND_INPUT = 140, HAND_SIDES = ['right', 'left'], BODY_WRIST = { right: 10, left: 9 };
+const HAND = 21, HAND_INPUT = 140, HAND_SIDES = ['right', 'left'], BODY_WRIST = { right: 10, left: 9 }, BODY_ELBOW = { right: 8, left: 7 };
 const HAND_EDGES = [];
 for (let f = 0; f < 5; f++) { for (let k = 0; k < 3; k++) HAND_EDGES.push([4 * f + k, 4 * f + k + 1]); HAND_EDGES.push([4 * f + 3, 20]); }
 // Rigid fingers (v0.5.1, as hands.py): keep the predicted bone directions, fixed lengths BONE_LENGTHS x one scale per
@@ -164,7 +164,10 @@ for (let f = 0; f < 5; f++) { PARENT.push(4 * f + 1, 4 * f + 2, 4 * f + 3, 20); 
 const BONE_LENGTHS = [0.0237, 0.0325, 0.0304, 0.0378, 0.0195, 0.0232, 0.0362, 0.0798, 0.0206, 0.0245, 0.0402,
   0.0780, 0.0201, 0.0247, 0.0363, 0.0725, 0.0180, 0.0185, 0.0279, 0.0696];
 const SCALE_RANGE = [0.85, 1.2], PROJECTED_SLACK = 1.2;
-const median = (v) => { const a = [...v].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+// Hand size from the body (v0.5.2, as hands.py): scale = FOREARM_TO_HAND x the body's elbow-to-wrist length (metres).
+const FOREARM_TO_HAND = 4.0;
+const forearmScale = (body, side) => Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0],
+  FOREARM_TO_HAND * Math.hypot(...[0, 1, 2].map((i) => body[BODY_WRIST[side]][i] - body[BODY_ELBOW[side]][i]))));
 const percentile = (v, q) => { const a = [...v].sort((x, y) => x - y), i = (a.length - 1) * q, lo = Math.floor(i); return a[lo] + (a[Math.min(lo + 1, a.length - 1)] - a[lo]) * (i - lo); };
 const handScales = { right: null, left: null };
 function rigidHand(z, scale) {  // z: flat 21 x 3, wrist-relative
@@ -231,7 +234,7 @@ async function estimateHands(result, t, smooth) {
       xyz.push(...[0, 1, 2].map((j) => p[0] * turn[0][j] + p[1] * turn[1][j] + p[2] * turn[2][j]));
     }
     let fxy = smooth ? handFilters[side].xy.filter(xy, t) : xy, fxyz = smooth ? handFilters[side].xyz.filter(xyz, t) : xyz;
-    const observed = Math.min(SCALE_RANGE[1], Math.max(SCALE_RANGE[0], median(boneLengths(fxyz, 3).map((v, k) => v / BONE_LENGTHS[k]))));
+    const observed = forearmScale(result.xyz, side);
     handScales[side] = handScales[side] === null ? observed : 0.9 * handScales[side] + 0.1 * observed;
     fxyz = rigidHand(fxyz, handScales[side]);
     fxy = cap2d(fxy, fxyz);
@@ -425,6 +428,26 @@ async function stop(message = 'Stopped.') {
   status(message);
 }
 
+async function openCamera() {
+  const ask = (size) => navigator.mediaDevices.getUserMedia({
+    video: { deviceId: cameraChoice ? { exact: cameraChoice } : undefined, ...(size ? { width: 640, height: 480 } : {}) }, audio: false });
+  try {
+    return await ask(true);
+  } catch (error) {
+    if (error.name !== 'NotReadableError' && error.name !== 'OverconstrainedError') throw error;
+    await new Promise((resolve) => setTimeout(resolve, 500));  // a camera just released can need a moment
+    try {
+      return await ask(false);  // and some cameras refuse the 640x480 request
+    } catch (again) {
+      if (again.name === 'NotReadableError') {
+        throw new Error('the camera could not be opened. It may be in use by another app or tab (video call, OBS, '
+          + 'another tracker): close that, or choose another camera, then press Start.');
+      }
+      throw again;
+    }
+  }
+}
+
 async function start() {
   $('start').disabled = true;
   await halt();
@@ -444,9 +467,10 @@ async function start() {
   const wantedHand = model.hands && setting('hands') === 'on' ? model.hands[f16 ? 'f16' : 'f32'] : null;
   if (handName !== wantedHand) { hand = wantedHand ? await session(wantedHand, poseBackend) : null; handName = wantedHand; }
   if (detectorName !== $('detector').value) { detector = await session($('detector').value); detectorName = $('detector').value; }
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: { deviceId: cameraChoice ? { exact: cameraChoice } : undefined, width: 640, height: 480 }, audio: false });
-  if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop());
+  // Release the previous camera first: many cameras (and Windows drivers) open in one place at a time, and asking for
+  // the new one while the old one is still held fails with "Could not start video source".
+  if (video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
+  const stream = await openCamera();
   video.srcObject = stream;
   await video.play();
   $('image').width = 640; $('image').height = Math.round(640 * video.videoHeight / video.videoWidth);
