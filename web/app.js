@@ -12,9 +12,9 @@ const HF = 'https://huggingface.co/Yurup/open-body-tracker/resolve/main/';
 // flip-test by averaging their decoded outputs. hands: the hand model run after this person model (v0.5.0).
 const POSE_MODELS = {
   'v0.5.0-small': { f16: 'obt-body-v0.5.0-small-fp16.onnx', f32: 'obt-body-v0.5.0-small.onnx', ray: true, int8: 'v0.5.0-small-int8',
-    hands: { f16: 'obt-hand-v0.5.0-small-fp16.onnx', f32: 'obt-hand-v0.5.0-small.onnx' } },
+    hands: { f16: 'obt-hand-v0.5.2-small-fp16.onnx', f32: 'obt-hand-v0.5.2-small.onnx' } },
   'v0.5.0-small-int8': { f16: 'obt-body-v0.5.0-small-int8.onnx', f32: 'obt-body-v0.5.0-small-int8.onnx', ray: true, cpu: true,
-    hands: { f16: 'obt-hand-v0.5.0-small-int8.onnx', f32: 'obt-hand-v0.5.0-small-int8.onnx' } },
+    hands: { f16: 'obt-hand-v0.5.2-small-int8.onnx', f32: 'obt-hand-v0.5.2-small-int8.onnx' } },
   'v0.4.0-small': { f16: 'obt-body-v0.4.0-small-fp16.onnx', f32: 'obt-body-v0.4.0-small.onnx', ray: true, int8: 'v0.4.0-small-int8' },
   'v0.4.0': { f16: 'obt-body-v0.4.0-fp16.onnx', f32: 'obt-body-v0.4.0.onnx', ray: true, int8: 'v0.4.0-int8' },
   'v0.4.0-small-int8': { f16: 'obt-body-v0.4.0-small-int8.onnx', f32: 'obt-body-v0.4.0-small-int8.onnx', ray: true, cpu: true },

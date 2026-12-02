@@ -94,7 +94,7 @@ def test_flip_test_matches_logit_average():
 def test_model_names():
     from open_body_tracker.hub import FILES, HAND_MODELS, MODELS, hand_model_file, model_file
     assert model_file() == "obt-body-v0.5.0-small.onnx" and model_file("v0.4.0", fp16=True) == "obt-body-v0.4.0-fp16.onnx"
-    assert hand_model_file() == "obt-hand-v0.5.0-small.onnx" and hand_model_file(fp16=True) == "obt-hand-v0.5.0-small-fp16.onnx"
+    assert hand_model_file() == "obt-hand-v0.5.2-small.onnx" and hand_model_file(fp16=True) == "obt-hand-v0.5.2-small-fp16.onnx"
     assert all(v in MODELS and hand_model_file(v) in FILES for v in HAND_MODELS)
     with pytest.raises(ValueError):
         hand_model_file("v0.4.0-small")
@@ -163,9 +163,9 @@ def test_hand_crop_geometry():
 
 def test_hand_model_matches_pytorch():
     """obt-hand ONNX == the PyTorch hand pass; the body rows of a hand model == the same weights without hand rows."""
-    weights, hand = MODELS / "obt-body-v0.5.0-small.safetensors", MODELS / "obt-hand-v0.5.0-small.onnx"
+    weights, hand = MODELS / "obt-body-v0.5.0-small.safetensors", MODELS / "obt-hand-v0.5.2-small.onnx"
     if not weights.exists() or not hand.exists():
-        pytest.skip("needs models/obt-body-v0.5.0-small.safetensors and models/obt-hand-v0.5.0-small.onnx")
+        pytest.skip("needs models/obt-body-v0.5.0-small.safetensors and models/obt-hand-v0.5.2-small.onnx")
     torch = pytest.importorskip("torch")
     import dataclasses
     import onnxruntime as ort
@@ -194,9 +194,9 @@ def test_hand_model_matches_pytorch():
 
 def test_pipeline_with_hands():
     """End to end on a blank frame with a fixed person box: both hands come back with 21 points each."""
-    body, hand = MODELS / "obt-body-v0.5.0-small.onnx", MODELS / "obt-hand-v0.5.0-small.onnx"
+    body, hand = MODELS / "obt-body-v0.5.0-small.onnx", MODELS / "obt-hand-v0.5.2-small.onnx"
     if not body.exists() or not hand.exists():
-        pytest.skip("needs models/obt-body-v0.5.0-small.onnx and models/obt-hand-v0.5.0-small.onnx")
+        pytest.skip("needs models/obt-body-v0.5.0-small.onnx and models/obt-hand-v0.5.2-small.onnx")
     from open_body_tracker.pipeline import PosePipeline
     pipeline = PosePipeline(body, lambda rgb: [200, 40, 240, 400], track=False, hand_model=hand)
     pipeline.hands.min_wrist_score = -1e9  # a blank frame has no confident wrist; force both hands through
