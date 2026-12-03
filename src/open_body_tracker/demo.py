@@ -1,7 +1,7 @@
 """Webcam or image demo: 2D skeleton on the frame and a rotating 3D view next to it.
 
-    uv run obt-demo                      # webcam 0, YOLOX-nano, CPU
-    uv run obt-demo --detector tiny --gpu
+    uv run obt-demo                      # webcam 0, YOLOX-tiny, CPU
+    uv run obt-demo --detector nano --gpu   # faster detector, a little less accurate boxes
     uv run obt-demo --image person.jpg   # writes person.pose.jpg
     uv run obt-demo --model-version v0.4.0-small-int8   # faster on CPUs; v0.4.0 = larger, more accurate
     uv run obt-demo --flip                         # flip test (about 2x slower, a little steadier)
@@ -66,7 +66,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--camera", type=int, default=0)
     parser.add_argument("--image", type=Path)
-    parser.add_argument("--detector", choices=["nano", "tiny"], default="nano")
+    parser.add_argument("--detector", choices=["nano", "tiny"], default="tiny")
     parser.add_argument("--gpu", action="store_true", help="run the pose model with CUDA (needs onnxruntime-gpu)")
     parser.add_argument("--no-track", action="store_true", help="run the detector on every frame")
     parser.add_argument("--model-version", choices=[*MODELS, *ALIASES], default=DEFAULT_MODEL,
