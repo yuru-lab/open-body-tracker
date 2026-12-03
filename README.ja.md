@@ -83,7 +83,7 @@ from open_body_tracker.detector import PersonDetector
 from open_body_tracker.hub import fetch, model_file
 from open_body_tracker.pipeline import PosePipeline
 
-pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_nano.onnx")))
+pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_tiny.onnx")))
 pose = pipeline(cv2.imread("photo.jpg")[:, :, ::-1].copy())  # RGB
 pose["xy"]     # (23, 2) 画像のピクセル座標
 pose["score"]  # (23,)   自信度
@@ -96,7 +96,7 @@ pose["xyz"]    # (23, 3) メートル、腰の中心が原点、カメラの軸�
 
 ```python
 from open_body_tracker.hub import hand_model_file
-pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_nano.onnx")), hand_model=fetch(hand_model_file()))
+pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_tiny.onnx")), hand_model=fetch(hand_model_file()))
 ```
 
 v0.4.0以降のモデルは、切り抜きの中心をまっすぐ見た向きで3Dを出し、カメラの焦点距離を使ってカメラの軸に直します。

@@ -91,7 +91,11 @@ PA-MPJPE +0.2 mm for both. Person detector on CPU (640×480, 2 threads): YOLOX-n
 
 Person detector on COCO val2017 (top-1 person box, IoU ≥ 0.5, images with one large person):
 YOLOX-nano 90.8 %, YOLOX-tiny 94.0 %; false detections on images without people: 3.6 % / 2.6 %.
-In live use YOLOX-nano sometimes locks onto chairs; switch to YOLOX-tiny if that happens.
+In live use YOLOX-nano sometimes locks onto chairs. Effect of the box on pose accuracy (v0.5.0-small, COCO val2017
+clean, the 724 images with exactly one annotated person): ground-truth box AP 82.2, YOLOX-tiny box 81.2, YOLOX-nano
+box 78.9 (v0.4.0-small: 83.3 / 82.0 / 80.0). YOLOX-tiny is therefore the default detector (demo, web
+demo, README examples); YOLOX-nano stays available (`--detector nano`) for slow CPUs. The detector runs about once a
+second while the pose-built box is tracked, so its extra ~20 ms on CPU is paid once a second, not every frame.
 
 ## Limitations
 

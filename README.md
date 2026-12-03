@@ -84,7 +84,7 @@ from open_body_tracker.detector import PersonDetector
 from open_body_tracker.hub import fetch, model_file
 from open_body_tracker.pipeline import PosePipeline
 
-pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_nano.onnx")))
+pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_tiny.onnx")))
 pose = pipeline(cv2.imread("photo.jpg")[:, :, ::-1].copy())  # RGB
 pose["xy"]     # (23, 2) image pixels
 pose["score"]  # (23,)   confidence
@@ -97,7 +97,7 @@ in view) or a dict with `xy` (21, 2) image pixels, `score` (21,) and `xyz` (21, 
 
 ```python
 from open_body_tracker.hub import hand_model_file
-pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_nano.onnx")), hand_model=fetch(hand_model_file()))
+pipeline = PosePipeline(fetch(model_file()), PersonDetector(fetch("yolox_tiny.onnx")), hand_model=fetch(hand_model_file()))
 ```
 
 v0.4.0 and later models predict 3D as seen looking straight through the person crop and turn it into camera axes with the
